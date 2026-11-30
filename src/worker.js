@@ -34,20 +34,139 @@ async function requireAuth(req, env) { return cookieSession(req, env); }
 async function body(req) { try { return await req.json(); } catch { return {}; } }
 const loginPage = (error="") => html(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · Nirmaan Lead Hunter</title><style>body{background:#090d16;color:#edf2fb;font:15px system-ui;display:grid;place-items:center;min-height:100vh;margin:0}.card{background:#111827;border:1px solid #253047;border-radius:16px;padding:30px;width:min(92vw,420px)}h1{font-size:24px}.muted{color:#96a3b8}label{display:block;margin:14px 0 6px;color:#96a3b8}input{width:100%;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #314059;background:#0b1220;color:white}button{margin-top:18px;width:100%;padding:12px;background:#d7b56d;border:0;border-radius:8px;font-weight:700}.err{color:#ff9292}</style></head><body><form class="card" method="post" action="/login"><div class="muted">NIRMAAN WEBTECH</div><h1>Lead Hunter</h1><p class="muted">Sign in to your private prospecting dashboard.</p><label>Username</label><input name="username" autocomplete="username" required><label>Password</label><input name="password" type="password" autocomplete="current-password" required><button>Sign in</button><p class="err">${escapeHtml(error)}</p></form></body></html>`);
 
-const crmPage = () => html(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nirmaan Lead Manager</title><style>body{margin:0;background:#090d16;color:#eef2f8;font:14px system-ui}.top{padding:20px 26px;border-bottom:1px solid #29364b;display:flex;justify-content:space-between}.gold{color:#d7b56d;font-weight:800}.wrap{padding:22px;overflow:auto}button{padding:9px 13px;border:0;border-radius:7px;background:#d7b56d;font-weight:700;cursor:pointer}input,select,textarea{background:#0b1220;color:white;border:1px solid #344258;border-radius:6px;padding:9px;max-width:100%}.toolbar{display:flex;gap:9px;margin:15px 0;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:10px}label{display:block;color:#9aa8bc;margin-bottom:4px}.panel{background:#111827;padding:16px;border:1px solid #29364b;border-radius:10px;margin:14px 0}table{border-collapse:collapse;min-width:1900px;width:100%;background:#111827}th,td{padding:10px;border-bottom:1px solid #29364b;text-align:left;white-space:nowrap}th{color:#d7b56d;position:sticky;top:0;background:#172235}.table{overflow:auto}a{color:#d7b56d}.actions{display:flex;gap:5px}.small{padding:6px 8px}.muted{color:#9aa8bc}@media(max-width:700px){.grid{grid-template-columns:1fr}.wrap{padding:12px}}</style></head><body><header class="top"><div><div class="gold">NIRMAAN WEBTECH</div><div class="muted">Verification-First Lead Manager</div></div><form method="post" action="/logout"><button type="submit">Sign out</button></form></header><main class="wrap"><div class="toolbar"><input id="q" placeholder="Search business, phone, city"><select id="status"><option value="">All statuses</option><option>Discovered</option><option>Verification Pending</option><option>Contact Verified</option><option>Decision Maker Verified</option><option>Requirement Confirmed</option><option>Qualified</option><option>Not Qualified</option><option>Follow-up</option><option>Converted</option></select><button onclick="newLead()">+ Add Lead</button><button onclick="load()">Refresh</button></div><p class="muted">Qualification requires phone confirmation, decision-maker identification, website check and a genuine requirement confirmed in conversation.</p><section class="panel"><h3 id="heading">Add Lead / Edit Lead</h3><form id="form"><input type="hidden" name="id"><div class="grid" id="fields"></div><div class="toolbar"><button>Save Lead</button><button type="button" onclick="resetForm()">Clear</button></div></form></section><div class="table"><table><thead><tr><th>Lead ID</th><th>Business Name</th><th>Business Category</th><th>Owner / Contact Person</th><th>Contact Number</th><th>WhatsApp Number</th><th>Email Address</th><th>City</th><th>Full Address</th><th>Website URL</th><th>Website Status</th><th>Website Problem / Business Need</th><th>Required Service</th><th>Google Maps URL</th><th>Lead Source</th><th>Phone Verified</th><th>Email Verified</th><th>Lead Score</th><th>Lead Priority</th><th>Lead Status</th><th>Action</th></tr></thead><tbody id="rows"></tbody></table></div></main><script>
-const defs=[['business_name','Business Name','text'],['business_category','Business Category','text'],['owner_contact_person','Owner / Contact Person','text'],['contact_number','Contact Number','tel'],['whatsapp_number','WhatsApp Number','tel'],['email_address','Email Address','email'],['city','City','text'],['full_address','Full Address','text'],['website_url','Website URL','url'],['website_status','Website Status','select',['Not Checked','No Website','Working Properly','Needs Redesign','Broken Website','Not Mobile Responsive','Slow Website','Under Construction']],['website_problem_business_need','Website Problem / Business Need','textarea'],['required_service','Required Service','select',['Not Confirmed','WordPress Development','Custom Website Development','E-commerce Development','Website Redesign','Website Maintenance','Landing Page','Not Required']],['google_maps_url','Google Maps URL','url'],['lead_source','Lead Source','select',['Other','Google Maps','Google Search','LinkedIn','Instagram','Facebook','Justdial','IndiaMART','Referral']],['phone_verified','Phone Verified','select',['Pending','Yes','No']],['email_verified','Email Verified','select',['Pending','Yes','No']],['lead_score','Lead Score','number'],['lead_priority','Lead Priority','select',['Medium','High','Low']],['lead_status','Lead Status','select',['Discovered','Verification Pending','Contact Verified','Decision Maker Verified','Requirement Confirmed','Qualified','Not Qualified','Follow-up','Converted']]];
-const esc=v=>String(v??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));let data=[];
-function makeFields(){document.getElementById('fields').innerHTML=defs.map(d=>'<div><label>'+esc(d[1])+'</label>'+(d[2]==='select'?'<select name="'+d[0]+'">'+d[3].map(v=>'<option>'+esc(v)+'</option>').join('')+'</select>':d[2]==='textarea'?'<textarea name="'+d[0]+'" rows="2"></textarea>':'<input name="'+d[0]+'" type="'+d[2]+'" '+(d[0]==='business_name'?'required':'')+' '+(d[0]==='lead_score'?'min="0" max="100"':'')+'>')+'</div>').join('')}
-async function api(url,opt={}){let r=await fetch(url,{headers:{'content-type':'application/json'},...opt}),j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j}async function load(){try{data=await api('/api/leads');draw()}catch(e){alert(e.message)}}function resetForm(){document.getElementById('form').reset();document.querySelector('[name=id]').value='';document.getElementById('heading').textContent='Add Lead'}function newLead(){resetForm();document.getElementById('form').scrollIntoView({behavior:'smooth'})}function edit(id){let x=data.find(v=>v.id===id),f=document.getElementById('form');resetForm();document.getElementById('heading').textContent='Edit Lead';f.elements.id.value=x.id;defs.forEach(d=>{if(f.elements[d[0]])f.elements[d[0]].value=x[d[0]]??''});f.scrollIntoView({behavior:'smooth'})}
-function draw(){let q=document.getElementById('q').value.toLowerCase(),s=document.getElementById('status').value,arr=data.filter(x=>(!s||x.lead_status===s)&&JSON.stringify(x).toLowerCase().includes(q));document.getElementById('rows').innerHTML=arr.map(x=>'<tr>'+['id','business_name','business_category','owner_contact_person','contact_number','whatsapp_number','email_address','city','full_address'].map(k=>'<td>'+esc(x[k])+'</td>').join('')+'<td>'+(x.website_url?'<a target="_blank" rel="noopener" href="'+esc(x.website_url)+'">Open</a>':'—')+'</td><td>'+esc(x.website_status)+'</td><td>'+esc(x.website_problem_business_need)+'</td><td>'+esc(x.required_service)+'</td><td>'+(x.google_maps_url?'<a target="_blank" rel="noopener" href="'+esc(x.google_maps_url)+'">Maps</a>':'—')+'</td><td>'+esc(x.lead_source)+'</td><td>'+esc(x.phone_verified)+'</td><td>'+esc(x.email_verified)+'</td><td>'+esc(x.lead_score)+'</td><td>'+esc(x.lead_priority)+'</td><td>'+esc(x.lead_status)+'</td><td><select data-id="'+esc(x.id)+'" onchange="doAction(this)"><option value="">Action</option><option value="view">View Details</option><option value="edit">Edit</option><option value="verify">Verify</option><option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="email">Send Email</option><option value="followup">Add Follow-up</option><option value="delete">Delete</option></select></td></tr>').join('')||'<tr><td colspan="21">No leads found.</td></tr>'}
-function doAction(el){const id=el.dataset.id,a=el.value,x=data.find(v=>v.id===id);if(!x)return;if(a==="view"||a==="edit"||a==="verify"){edit(id);if(a==="verify")document.getElementById("heading").textContent="Verify Lead Details";}else if(a==="call"){if(x.contact_number)location.href="tel:"+x.contact_number;else alert("Contact number missing");}else if(a==="whatsapp"){let n=(x.whatsapp_number||x.contact_number||"").replace(/\D/g,"");if(n)window.open("https://wa.me/"+n,"_blank");else alert("WhatsApp number missing");}else if(a==="email"){if(x.email_address)location.href="mailto:"+x.email_address;else alert("Email address missing");}else if(a==="followup"){edit(id);document.getElementById("form").elements.lead_status.value="Follow-up";document.getElementById("heading").textContent="Add Follow-up";}else if(a==="delete")removeLead(id);}
-async function removeLead(id){if(confirm('Delete this lead permanently?')){try{await api('/api/leads/'+encodeURIComponent(id),{method:'DELETE'});load()}catch(e){alert(e.message)}}}document.getElementById('form').addEventListener('submit',async e=>{e.preventDefault();let o=Object.fromEntries(new FormData(e.target).entries()),id=o.id;delete o.id;try{await api(id?'/api/leads/'+encodeURIComponent(id):'/api/leads',{method:id?'PUT':'POST',body:JSON.stringify(o)});resetForm();load()}catch(err){alert(err.message)}});document.getElementById('q').addEventListener('input',draw);document.getElementById('status').addEventListener('change',draw);makeFields();load();</script></body></html>`);
+const crmPage = () => html(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nirmaan AI Lead Hunter</title><style>
+*{box-sizing:border-box}body{margin:0;background:#090d16;color:#eef2f8;font:14px system-ui}.top{padding:18px 24px;border-bottom:1px solid #29364b;display:flex;justify-content:space-between;align-items:center}.gold{color:#d7b56d;font-weight:800}.muted{color:#9aa8bc}.wrap{padding:22px;max-width:1700px;margin:auto}button,input,select{font:inherit;border-radius:7px;padding:10px}button{border:0;background:#d7b56d;color:#17130b;font-weight:750;cursor:pointer}button:disabled{opacity:.55;cursor:wait}.secondary{background:#202b3d;color:#eef2f8;border:1px solid #344258}.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.panel{background:#111827;border:1px solid #29364b;border-radius:11px;padding:17px;margin:16px 0}.config{display:grid;grid-template-columns:2fr 1.5fr auto;gap:12px;align-items:end}.field label{display:block;color:#9aa8bc;margin:0 0 6px}.field input,.field select{width:100%;background:#0b1220;color:white;border:1px solid #344258}.stats{display:grid;grid-template-columns:repeat(4,minmax(130px,1fr));gap:12px}.stat{background:#111827;border:1px solid #29364b;padding:14px;border-radius:9px}.stat b{display:block;font-size:24px;margin-top:4px}.notice{padding:12px;border:1px solid #594a2c;background:#211c12;color:#edcf8b;border-radius:8px;margin:12px 0}.table{overflow:auto;border:1px solid #29364b;border-radius:9px}table{border-collapse:collapse;min-width:1800px;width:100%;background:#111827}th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #29364b;white-space:nowrap}th{color:#d7b56d;background:#172235;position:sticky;top:0}a{color:#e5c47c}.pill{border-radius:20px;padding:4px 8px;background:#263247;font-size:12px}.status{margin-left:auto}.small{padding:6px 8px}.error{color:#ff9d9d}.good{color:#8fd6a7}@media(max-width:760px){.wrap{padding:12px}.config{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.status{margin:0}}
+</style></head><body><header class="top"><div><div class="gold">NIRMAAN WEBTECH</div><div class="muted">AI Lead Hunter · OpenStreetMap Discovery</div></div><form method="post" action="/logout"><button class="secondary">Sign out</button></form></header><main class="wrap">
+<section class="panel"><h2 style="margin:0 0 6px">Automated Lead Discovery</h2><p class="muted" style="margin:0">AI-assisted public business listing discovery. No manual lead entry required.</p><div class="config" style="margin-top:16px"><div class="field"><label>Target City (e.g. Bathinda, Punjab)</label><input id="city" placeholder="Enter one city and state"></div><div class="field"><label>Business Category</label><select id="category"><option>All Business Categories</option><option>Manufacturers</option><option>Furniture</option><option>Interior Designers</option><option>Wholesalers</option><option>Real Estate</option><option>Hotels</option><option>Clinics</option><option>Retailers</option></select></div><button class="secondary" id="save" onclick="saveConfig()">Save Target</button></div><div class="toolbar" style="margin-top:14px"><button id="fetch" onclick="fetchNow()">Fetch 30 Leads Now</button><span class="muted">Automatic schedule: every 20 minutes</span><span class="status muted" id="runstatus">Loading status…</span></div><p id="message" class="muted"></p></section>
+<section class="stats"><div class="stat"><span class="muted">Total discovered</span><b id="total">0</b></div><div class="stat"><span class="muted">New this run</span><b id="newrun">0</b></div><div class="stat"><span class="muted">Duplicates skipped</span><b id="dupes">0</b></div><div class="stat"><span class="muted">Phone verified</span><b id="verified">0</b></div></section>
+<div class="notice">Important: OpenStreetMap listings are public-source candidates, not proof that a business is currently trading. Phone and email remain Pending until separately confirmed. The system never invents missing details and may return fewer than 30 new leads when source coverage is limited.</div>
+<div class="toolbar" style="margin:18px 0"><input id="search" placeholder="Search business, phone, city"><select id="filter"><option value="">All lead statuses</option><option>Discovered</option><option>Verification Pending</option><option>Contact Verified</option><option>Decision Maker Verified</option><option>Requirement Confirmed</option><option>Qualified</option><option>Not Qualified</option></select><button class="secondary" onclick="load()">Refresh</button></div>
+<div class="table"><table><thead><tr><th>Lead ID</th><th>Business Name</th><th>Category</th><th>Contact Person</th><th>Phone</th><th>WhatsApp</th><th>Email</th><th>City</th><th>Address</th><th>Website</th><th>Website Status</th><th>Business Need</th><th>Required Service</th><th>Maps Search</th><th>Lead Source</th><th>Phone Verified</th><th>Email Verified</th><th>Lead Score</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead><tbody id="rows"><tr><td colspan="21" class="muted">Loading…</td></tr></tbody></table></div>
+<section class="panel"><h3 style="margin-top:0">Recent Fetch Runs</h3><div id="runs" class="muted">Loading run history…</div><p class="muted">Map data © OpenStreetMap contributors · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">ODbL attribution and licence</a>.</p></section>
+</main><script>
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let leads=[],cfg={};
+async function api(url,opt={}){const r=await fetch(url,{headers:{"content-type":"application/json"},...opt});const j=await r.json();if(!r.ok)throw Error(j.error||"Request failed");return j}
+async function load(){try{const d=await api("/api/dashboard");leads=d.leads||[];cfg=d.config||{};document.getElementById("city").value=cfg.city||"";document.getElementById("category").value=cfg.category||"All Business Categories";document.getElementById("total").textContent=d.total||0;document.getElementById("newrun").textContent=d.last_run?.inserted_count||0;document.getElementById("dupes").textContent=d.last_run?.duplicate_count||0;document.getElementById("verified").textContent=leads.filter(x=>x.phone_verified==="Yes").length;document.getElementById("runstatus").textContent=cfg.enabled?"Auto-fetch enabled · 20 min":"Save a target city to enable scheduled fetching";document.getElementById("runs").innerHTML=(d.runs||[]).map(r=>'<div style="padding:8px 0;border-bottom:1px solid #29364b">'+esc(r.started_at)+' · '+esc(r.trigger_type)+' · '+esc(r.status)+' · '+esc(r.inserted_count)+' new / '+esc(r.duplicate_count)+' duplicates '+(r.error?'<span class="error"> · '+esc(r.error)+'</span>':'')+'</div>').join("")||"No fetch runs yet.";draw()}catch(e){document.getElementById("message").textContent=e.message}}
+function draw(){const q=document.getElementById("search").value.toLowerCase(),f=document.getElementById("filter").value;const list=leads.filter(x=>(!f||x.lead_status===f)&&JSON.stringify(x).toLowerCase().includes(q));document.getElementById("rows").innerHTML=list.map(x=>'<tr><td>'+esc(x.id)+'</td><td><b>'+esc(x.business_name)+'</b></td><td>'+esc(x.business_category)+'</td><td>'+esc(x.owner_contact_person)+'</td><td>'+esc(x.contact_number)+'</td><td>'+esc(x.whatsapp_number)+'</td><td>'+esc(x.email_address)+'</td><td>'+esc(x.city)+'</td><td>'+esc(x.full_address)+'</td><td>'+(x.website_url?'<a target="_blank" rel="noopener" href="'+esc(x.website_url)+'">Open</a>':'—')+'</td><td>'+esc(x.website_status)+'</td><td>'+esc(x.website_problem_business_need)+'</td><td>'+esc(x.required_service)+'</td><td><a target="_blank" rel="noopener" href="'+esc(x.google_maps_url)+'">Open Maps</a></td><td>'+esc(x.lead_source)+'</td><td>'+esc(x.phone_verified)+'</td><td>'+esc(x.email_verified)+'</td><td>'+esc(x.lead_score)+'</td><td>'+esc(x.lead_priority)+'</td><td><span class="pill">'+esc(x.lead_status)+'</span></td><td><div class="toolbar"><button class="small" onclick="callLead('+JSON.stringify(x.contact_number)+')">Call</button><button class="small secondary" onclick="waLead('+JSON.stringify(x.whatsapp_number||x.contact_number)+')">WhatsApp</button></div></td></tr>').join("")||'<tr><td colspan="21">No leads discovered yet.</td></tr>'}
+async function saveConfig(){const b=document.getElementById("save");b.disabled=true;try{await api("/api/discovery/config",{method:"POST",body:JSON.stringify({city:document.getElementById("city").value,category:document.getElementById("category").value})});document.getElementById("message").textContent="Target saved. Automatic discovery is enabled.";await load()}catch(e){alert(e.message)}finally{b.disabled=false}}
+async function fetchNow(){const b=document.getElementById("fetch");b.disabled=true;b.textContent="Fetching…";document.getElementById("message").textContent="Searching OpenStreetMap. This may take a short while.";try{const r=await api("/api/discovery/run",{method:"POST",body:JSON.stringify({})});document.getElementById("message").textContent="Completed: "+r.inserted_count+" new leads, "+r.duplicate_count+" duplicates skipped.";await load()}catch(e){document.getElementById("message").textContent=e.message}finally{b.disabled=false;b.textContent="Fetch 30 Leads Now"}}
+function callLead(n){if(n)location.href="tel:"+n;else alert("No public phone number in source listing.")}
+function waLead(n){const p=String(n||"").replace(/\D/g,"");if(p)window.open("https://wa.me/"+p,"_blank");else alert("No public phone number in source listing.")}
+document.getElementById("search").addEventListener("input",draw);document.getElementById("filter").addEventListener("change",draw);load();setInterval(load,60000);
+</script></body></html>`);
 
 async function ensureLeads(env){await env.DB.prepare("CREATE TABLE IF NOT EXISTS leads(id TEXT PRIMARY KEY,business_name TEXT NOT NULL,business_category TEXT DEFAULT '',owner_contact_person TEXT DEFAULT '',contact_number TEXT DEFAULT '',whatsapp_number TEXT DEFAULT '',email_address TEXT DEFAULT '',city TEXT DEFAULT '',full_address TEXT DEFAULT '',website_url TEXT DEFAULT '',website_status TEXT DEFAULT 'Not Checked',website_problem_business_need TEXT DEFAULT '',required_service TEXT DEFAULT 'Not Confirmed',google_maps_url TEXT DEFAULT '',lead_source TEXT DEFAULT '',phone_verified TEXT DEFAULT 'Pending',email_verified TEXT DEFAULT 'Pending',lead_score INTEGER DEFAULT 0,lead_priority TEXT DEFAULT 'Low',lead_status TEXT DEFAULT 'Discovered',created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)").run()}
 function leadInput(v){const o={};for(const k of ["business_name","business_category","owner_contact_person","contact_number","whatsapp_number","email_address","city","full_address","website_url","website_status","website_problem_business_need","required_service","google_maps_url","lead_source","phone_verified","email_verified","lead_priority","lead_status"])o[k]=String(v[k]??"").trim().slice(0,3000);o.lead_score=Math.max(0,Math.min(100,parseInt(v.lead_score,10)||0));const opts={website_status:["No Website","Working Properly","Needs Redesign","Broken Website","Not Mobile Responsive","Slow Website","Under Construction","Not Checked"],phone_verified:["Pending","Yes","No"],email_verified:["Pending","Yes","No"],lead_priority:["High","Medium","Low"],lead_status:["Discovered","Verification Pending","Contact Verified","Decision Maker Verified","Requirement Confirmed","Qualified","Not Qualified","Follow-up","Converted"],required_service:["WordPress Development","Custom Website Development","E-commerce Development","Website Redesign","Website Maintenance","Landing Page","Not Required","Not Confirmed"]};for(const k in opts)if(!opts[k].includes(o[k]))throw Error("Invalid "+k);if(o.email_address&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o.email_address))throw Error("Invalid email address");for(const k of ["website_url","google_maps_url"])if(o[k]&&!/^https?:\/\/\S+$/i.test(o[k]))throw Error("Invalid URL: "+k);if(o.lead_status==="Qualified"&&(!o.business_name||!o.contact_number||o.phone_verified!=="Yes"||!o.owner_contact_person||!o.city||!o.full_address||!o.website_status||o.website_status==="Not Checked"||!o.website_problem_business_need||["Not Confirmed","Not Required"].includes(o.required_service)))throw Error("Qualification blocked: confirm the phone/business, decision-maker, website status and genuine service requirement first.");return o}
 
 
+
+async function ensureDiscovery(env){
+ await ensureLeads(env);
+ const additions=[
+  "ALTER TABLE leads ADD COLUMN source_key TEXT",
+  "ALTER TABLE leads ADD COLUMN source_osm_type TEXT",
+  "ALTER TABLE leads ADD COLUMN source_osm_id TEXT",
+  "ALTER TABLE leads ADD COLUMN source_attribution TEXT"
+ ];
+ for(const sql of additions){try{await env.DB.prepare(sql).run()}catch(e){if(!String(e).toLowerCase().includes("duplicate column"))throw e}}
+ await env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_source_key ON leads(source_key)").run();
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS lead_hunter_settings(id INTEGER PRIMARY KEY CHECK(id=1),city TEXT NOT NULL,category TEXT NOT NULL,enabled INTEGER DEFAULT 1,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)").run();
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS lead_hunter_runs(id TEXT PRIMARY KEY,trigger_type TEXT NOT NULL,city TEXT,category TEXT,status TEXT NOT NULL,fetched_count INTEGER DEFAULT 0,inserted_count INTEGER DEFAULT 0,duplicate_count INTEGER DEFAULT 0,error TEXT,started_at TEXT DEFAULT CURRENT_TIMESTAMP,finished_at TEXT)").run();
+}
+const categorySelectors={
+ "Manufacturers":['nwr["name"]["craft"="manufacturer"]','nwr["name"]["industrial"]','nwr["name"]["man_made"="works"]'],
+ "Furniture":['nwr["name"]["shop"="furniture"]'],
+ "Interior Designers":['nwr["name"]["craft"="interior_designer"]','nwr["name"]["office"="interior_design"]'],
+ "Wholesalers":['nwr["name"]["shop"="wholesale"]','nwr["name"]["wholesale"]'],
+ "Real Estate":['nwr["name"]["office"="estate_agent"]'],
+ "Hotels":['nwr["name"]["tourism"="hotel"]'],
+ "Clinics":['nwr["name"]["amenity"~"^(clinic|doctors)$"]','nwr["name"]["healthcare"~"^(clinic|doctor)$"]'],
+ "Retailers":['nwr["name"]["shop"]']
+};
+function overpassQuery(city,category){
+ const safe=city.replace(/["\\]/g," ").split(",")[0].trim();
+ const selectors=category==="All Business Categories"?[
+  'nwr["name"]["shop"]','nwr["name"]["office"]','nwr["name"]["craft"]','nwr["name"]["tourism"="hotel"]','nwr["name"]["amenity"~"^(clinic|doctors)$"]'
+ ]:(categorySelectors[category]||categorySelectors["Retailers"]);
+ return '[out:json][timeout:20];area["name"="'+safe+'"]["boundary"="administrative"]->.target;('+selectors.map(x=>x+"(area.target);").join("")+');out center tags 300;';
+}
+function tagValue(t,...keys){for(const k of keys)if(t[k])return String(t[k]).trim();return ""}
+function classifyOSM(t,fallback){
+ if(t.shop==="furniture")return "Furniture";
+ if(t.craft==="interior_designer"||t.office==="interior_design")return "Interior Designers";
+ if(t.shop==="wholesale"||t.wholesale)return "Wholesalers";
+ if(t.office==="estate_agent")return "Real Estate";
+ if(t.tourism==="hotel")return "Hotels";
+ if(["clinic","doctors"].includes(t.amenity)||["clinic","doctor"].includes(t.healthcare))return "Clinics";
+ if(t.craft==="manufacturer"||t.industrial||t.man_made==="works")return "Manufacturers";
+ if(t.shop)return "Retailers";
+ return fallback;
+}
+function osmAddress(t,city){
+ const parts=[tagValue(t,"addr:housenumber"),tagValue(t,"addr:street"),tagValue(t,"addr:suburb","addr:neighbourhood"),tagValue(t,"addr:city")||city,tagValue(t,"addr:postcode")].filter(Boolean);
+ return [...new Set(parts)].join(", ");
+}
+async function queryOverpass(query){
+ const endpoints=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"];
+ let last="No Overpass endpoint responded";
+ for(const endpoint of endpoints){
+  try{
+   const r=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded;charset=UTF-8","accept":"application/json","user-agent":"NirmaanLeadHunter/1.0 (business directory discovery)"},body:"data="+encodeURIComponent(query),signal:AbortSignal.timeout(26000)});
+   if(!r.ok){last="Overpass HTTP "+r.status;if([429,502,503,504].includes(r.status))continue;throw new Error(last)}
+   const d=await r.json();if(!Array.isArray(d.elements))throw new Error("Invalid Overpass response");return d.elements;
+  }catch(e){last=String(e?.message||e);if(last.includes("HTTP 4")&&!last.includes("429"))break}
+ }
+ throw new Error(last);
+}
+async function runDiscovery(env,trigger){
+ await ensureDiscovery(env);
+ const cfg=await env.DB.prepare("SELECT city,category,enabled FROM lead_hunter_settings WHERE id=1").first();
+ if(!cfg||!cfg.enabled)return {ok:false,skipped:true,error:"No active target city. Save a target in the dashboard first."};
+ const active=await env.DB.prepare("SELECT id FROM lead_hunter_runs WHERE status='running' AND started_at>datetime('now','-15 minutes') LIMIT 1").first();
+ if(active)return {ok:false,busy:true,error:"A discovery run is already in progress."};
+ const runId=uuid();
+ await env.DB.prepare("INSERT INTO lead_hunter_runs(id,trigger_type,city,category,status) VALUES(?,?,?,?,'running')").bind(runId,trigger,cfg.city,cfg.category).run();
+ let fetched=0,inserted=0,duplicates=0;
+ try{
+  const elements=await queryOverpass(overpassQuery(cfg.city,cfg.category));fetched=elements.length;
+  const seen=new Set();
+  for(const el of elements){
+   const t=el.tags||{},name=tagValue(t,"name","brand");
+   if(!name)continue;
+   const sourceKey="osm:"+el.type+":"+el.id;
+   if(seen.has(sourceKey))continue;seen.add(sourceKey);
+   const phone=tagValue(t,"contact:phone","phone","mobile");
+   const email=tagValue(t,"contact:email","email");
+   const website=tagValue(t,"contact:website","website","url");
+   const address=osmAddress(t,cfg.city);
+   const city=tagValue(t,"addr:city")||cfg.city.split(",")[0].trim();
+   const category=classifyOSM(t,cfg.category);
+   const normName=name.toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+   const exists=await env.DB.prepare("SELECT id FROM leads WHERE source_key=? OR (lower(trim(business_name))=lower(?) AND lower(trim(city))=lower(?)) LIMIT 1").bind(sourceKey,name,city).first();
+   if(exists){duplicates++;continue}
+   const score=(phone?30:0)+(website?25:0)+(email?15:0)+(address?20:0)+(t.opening_hours?10:0);
+   const priority=score>=70?"High":score>=40?"Medium":"Low";
+   const mapUrl="https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(name+" "+city);
+   const id=uuid();
+   try{
+    await env.DB.prepare("INSERT INTO leads(id,business_name,business_category,owner_contact_person,contact_number,whatsapp_number,email_address,city,full_address,website_url,website_status,website_problem_business_need,required_service,google_maps_url,lead_source,phone_verified,email_verified,lead_score,lead_priority,lead_status,source_key,source_osm_type,source_osm_id,source_attribution) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(id,name,category,"",phone,phone,email,city,address,website,"Not Checked","Not confirmed — public listing only","Not Confirmed",mapUrl,"OpenStreetMap","Pending","Pending",score,priority,"Discovered",sourceKey,el.type,String(el.id),"© OpenStreetMap contributors").run();
+    inserted++;
+   }catch(e){if(String(e).toLowerCase().includes("unique"))duplicates++;else throw e}
+   if(inserted>=30)break;
+  }
+  await env.DB.prepare("UPDATE lead_hunter_runs SET status='completed',fetched_count=?,inserted_count=?,duplicate_count=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,runId).run();
+  return {ok:true,run_id:runId,fetched_count:fetched,inserted_count:inserted,duplicate_count:duplicates,city:cfg.city,category:cfg.category};
+ }catch(e){
+  const msg=String(e?.message||e).slice(0,500);
+  await env.DB.prepare("UPDATE lead_hunter_runs SET status='failed',fetched_count=?,inserted_count=?,duplicate_count=?,error=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,msg,runId).run();
+  return {ok:false,run_id:runId,fetched_count:fetched,inserted_count:inserted,duplicate_count:duplicates,error:msg};
+ }
+}
+
+
 export default {
+ async scheduled(controller,env,ctx){ctx.waitUntil(runDiscovery(env,"scheduled").catch(()=>{}));},
  async fetch(req,env){
   const url=new URL(req.url), path=url.pathname;
   try{
@@ -96,6 +215,30 @@ export default {
    const user=await cookieSession(req,env);
    if(!user)return Response.redirect(new URL("/login",req.url),302);
    if(path==="/"&&req.method==="GET")return crmPage();
+   if(path==="/api/dashboard"&&req.method==="GET"){
+    await ensureDiscovery(env);
+    const [lr,rr,cfg,total]=await Promise.all([
+     env.DB.prepare("SELECT * FROM leads ORDER BY created_at DESC LIMIT 500").all(),
+     env.DB.prepare("SELECT * FROM lead_hunter_runs ORDER BY started_at DESC LIMIT 10").all(),
+     env.DB.prepare("SELECT city,category,enabled FROM lead_hunter_settings WHERE id=1").first(),
+     env.DB.prepare("SELECT COUNT(*) AS n FROM leads").first()
+    ]);
+    return json({leads:lr.results||[],runs:rr.results||[],config:cfg||null,total:total?.n||0,last_run:(rr.results||[])[0]||null});
+   }
+   if(path==="/api/discovery/config"&&req.method==="POST"){
+    if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);
+    await ensureDiscovery(env);const v=await body(req),city=String(v.city||"").trim().slice(0,100),category=String(v.category||"").trim();
+    const allowed=["All Business Categories","Manufacturers","Furniture","Interior Designers","Wholesalers","Real Estate","Hotels","Clinics","Retailers"];
+    if(city.length<2||!allowed.includes(category))return json({error:"Enter a valid target city and category."},400);
+    await env.DB.prepare("INSERT INTO lead_hunter_settings(id,city,category,enabled,updated_at) VALUES(1,?,?,1,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET city=excluded.city,category=excluded.category,enabled=1,updated_at=CURRENT_TIMESTAMP").bind(city,category).run();
+    return json({ok:true,city,category,auto_schedule:"*/20 * * * *"});
+   }
+   if(path==="/api/discovery/run"&&req.method==="POST"){
+    if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);
+    const result=await runDiscovery(env,"manual");
+    if(!result.ok)return json(result,result.busy?409:result.skipped?400:502);
+    return json(result);
+   }
    if(path==="/api/leads"){await ensureLeads(env);if(req.method==="GET"){const r=await env.DB.prepare("SELECT * FROM leads ORDER BY updated_at DESC").all();return json(r.results||[])}if(req.method==="POST"){if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);const x=leadInput(await body(req)),id=uuid();const cols=Object.keys(x);await env.DB.prepare("INSERT INTO leads(id,"+cols.join(",")+") VALUES("+Array.from({length:cols.length+1},()=>"?").join(",")+")").bind(id,...cols.map(k=>x[k])).run();return json({ok:true,id},201)}}
    if(path.startsWith("/api/leads/")){await ensureLeads(env);const id=decodeURIComponent(path.slice(11));if(req.method==="PUT"){if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);const x=leadInput(await body(req)),cols=Object.keys(x);const r=await env.DB.prepare("UPDATE leads SET "+cols.map(k=>k+"=?").join(",")+",updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(...cols.map(k=>x[k]),id).run();if(!r.meta?.changes)return json({error:"Lead not found"},404);return json({ok:true})}if(req.method==="DELETE"){if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);await env.DB.prepare("DELETE FROM leads WHERE id=?").bind(id).run();return json({ok:true})}}
    if(path.startsWith("/api/"))return json({error:"Not found"},404);
