@@ -75,3 +75,12 @@ These changes still require a successful live run and production smoke test. The
 - Existing obvious non-commercial records in production were marked `excluded_non_target` / `screened_out`; no records were deleted.
 
 - Photon reverse fallback now requests a smaller per-category sample (10 per tag) before applying the 50-new-record run cap, reducing domination by the first broad category.
+
+
+## Offline location selectors (2026-11-30)
+- Country and State/Province selectors now read from a bundled local dataset; the dashboard no longer calls RestCountries, CountriesNow, or Overpass for location dropdown options.
+- India State/UT and District options use the bundled India States & Districts dataset (MIT).
+- City options are curated for Punjab, Haryana, and Delhi. Where a city list is not bundled, the selector explicitly offers a district-wide or state-wide search area rather than pretending that the value is a verified city.
+- For countries other than India, the bundled country/state dataset provides Country and State/Province options; county/city data is not bundled, so the UI offers a clearly labelled state-wide search fallback.
+- Global country/state source: dr5hn/countries-states-cities-database (ODbL; attribution required). India district source: CodingMation/indian-states-districts (MIT).
+- Location data is static at runtime. Refreshing the datasets requires updating the bundled module in `src/location-data.js`; no external location API is called when users change dropdowns.
