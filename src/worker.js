@@ -89,7 +89,7 @@ function overpassQuery(city,category){
  const selectors=category==="All Business Categories"?[
   'nwr["name"]["shop"]','nwr["name"]["office"]','nwr["name"]["craft"]','nwr["name"]["tourism"="hotel"]','nwr["name"]["amenity"~"^(clinic|doctors)$"]'
  ]:(categorySelectors[category]||categorySelectors["Retailers"]);
- return '[out:json][timeout:20];area["name"="'+safe+'"]["boundary"="administrative"]->.target;('+selectors.map(x=>x+"(area.target);").join("")+');out center tags 100;';
+ return '[out:json][timeout:20];area["name"="'+safe+'"]["boundary"="administrative"]->.target;('+selectors.map(x=>x+"(area.target);").join("")+');out center tags 300;';
 }
 function tagValue(t,...keys){for(const k of keys)if(t[k])return String(t[k]).trim();return ""}
 function classifyOSM(t,fallback){
@@ -166,7 +166,7 @@ async function runDiscovery(env,trigger){
 
 
 export default {
- async scheduled(controller,env,ctx){ctx.waitUntil(runDiscovery(env,"scheduled"));},
+ async scheduled(controller,env,ctx){ctx.waitUntil(runDiscovery(env,"scheduled").catch(()=>{}));},
  async fetch(req,env){
   const url=new URL(req.url), path=url.pathname;
   try{
