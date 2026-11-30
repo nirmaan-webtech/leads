@@ -85,12 +85,16 @@ const categorySelectors={
  "Clinics":['nwr["name"]["amenity"~"^(clinic|doctors)$"]','nwr["name"]["healthcare"~"^(clinic|doctor)$"]'],
  "Retailers":['nwr["name"]["shop"]']
 };
-function overpassQuery(city,category){
- const safe=city.replace(/["\\]/g," ").split(",")[0].trim();
+function overpassQuery(city,category,country="",state="",district=""){
+ const safe=x=>String(x||"").replace(/["\\]/g," ").trim().slice(0,100);
+ const c=safe(city),co=safe(country),d=safe(district);
  const selectors=category==="All Business Categories"?[
   'nwr["name"]["shop"]','nwr["name"]["office"]','nwr["name"]["craft"]','nwr["name"]["tourism"="hotel"]','nwr["name"]["amenity"~"^(clinic|doctors)$"]'
  ]:(categorySelectors[category]||categorySelectors["Retailers"]);
- return '[out:json][timeout:20];area["name"="'+safe+'"]["boundary"="administrative"]->.target;('+selectors.map(x=>x+"(area.target);").join("")+');out center tags 300;';
+ const area=co&&d
+  ? 'area["name"="'+co+'"]["admin_level"="2"]->.country;area["name"="'+d+'"]["admin_level"="6"](area.country)->.district;area["name"="'+c+'"]["boundary"="administrative"](area.district)->.target;'
+  : 'area["name"="'+c+'"]["boundary"="administrative"]->.target;';
+ return '[out:json][timeout:25];'+area+'('+selectors.map(x=>x+"(area.target);").join("")+');out center tags 300;';
 }
 function tagValue(t,...keys){for(const k of keys)if(t[k])return String(t[k]).trim();return ""}
 function classifyOSM(t,fallback){
@@ -130,7 +134,7 @@ async function runDiscovery(env,trigger){
  await env.DB.prepare("INSERT INTO lead_hunter_runs(id,trigger_type,city,category,status) VALUES(?,?,?,?,'running')").bind(runId,trigger,cfg.city,cfg.category).run();
  let fetched=0,inserted=0,duplicates=0;
  try{
-  const elements=await queryOverpass(overpassQuery(cfg.city,cfg.category));fetched=elements.length;
+  const elements=await queryOverpass(overpassQuery(cfg.city,cfg.category,cfg.country,cfg.state,cfg.district));fetched=elements.length;
   const seen=new Set();
   for(const el of elements){
    const t=el.tags||{},name=tagValue(t,"name","brand");
@@ -232,7 +236,7 @@ export default {
     const [lr,rr,cfg,total]=await Promise.all([
      env.DB.prepare("SELECT * FROM leads ORDER BY created_at DESC LIMIT 500").all(),
      env.DB.prepare("SELECT * FROM lead_hunter_runs ORDER BY started_at DESC LIMIT 10").all(),
-     env.DB.prepare("SELECT city,category,enabled FROM lead_hunter_settings WHERE id=1").first(),
+     env.DB.prepare("SELECT city,category,enabled,country,state,district FROM lead_hunter_settings WHERE id=1").first(),
      env.DB.prepare("SELECT COUNT(*) AS n FROM leads").first()
     ]);
     return json({leads:lr.results||[],runs:rr.results||[],config:cfg||null,total:total?.n||0,last_run:(rr.results||[])[0]||null});
