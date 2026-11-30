@@ -225,8 +225,8 @@ export default {
     if(level==="countries"){const r=await fetch("https://restcountries.com/v3.1/all?fields=name");if(!r.ok)return json({error:"Country list unavailable."},502);const rows=await r.json();return json({items:[...new Set(rows.map(x=>x.name&&x.name.common).filter(Boolean))].sort((a,b)=>a.localeCompare(b))});}
     const p=parent.split("|").map(x=>x.trim()).filter(Boolean),q=x=>x.replace(/["\\]/g," ").slice(0,100);let query="";
     if(level==="states"&&p.length===1)query='[out:json][timeout:20];area["name"="'+q(p[0])+'"]["admin_level"="2"]->.p;relation["boundary"="administrative"]["admin_level"="4"](area.p);out tags 300;';
-    else if(level==="districts"&&p.length===2)query='[out:json][timeout:20];area["name"="'+q(p[0])+'"]["admin_level"="4"]->.p;relation["boundary"="administrative"]["admin_level"="6"](area.p);out tags 500;';
-    else if(level==="cities"&&p.length===3)query='[out:json][timeout:25];area["name"="'+q(p[0])+'"]["admin_level"="6"]->.p;(nwr["place"~"^(city|town|village)$"](area.p);relation["boundary"="administrative"]["admin_level"="8"](area.p););out center tags 600;';
+    else if(level==="districts"&&p.length===2)query='[out:json][timeout:20];area["name"="'+q(p[1])+'"]["admin_level"="2"]->.c;area["name"="'+q(p[0])+'"]["admin_level"="4"](area.c)->.s;relation["boundary"="administrative"]["admin_level"="6"](area.s);out tags 500;';
+    else if(level==="cities"&&p.length===3)query='[out:json][timeout:25];area["name"="'+q(p[2])+'"]["admin_level"="2"]->.c;area["name"="'+q(p[1])+'"]["admin_level"="4"](area.c)->.s;area["name"="'+q(p[0])+'"]["admin_level"="6"](area.s)->.d;(nwr["place"~"^(city|town|village)$"](area.d);relation["boundary"="administrative"]["admin_level"="8"](area.d););out center tags 600;';
     else return json({error:"Invalid location hierarchy."},400);
     const rows=await queryOverpass(query);return json({items:[...new Set(rows.map(x=>x.tags&&x.tags.name).filter(Boolean))].sort((a,b)=>a.localeCompare(b))});
    }
