@@ -60,6 +60,111 @@ async function ensureLeads(env){await env.DB.prepare("CREATE TABLE IF NOT EXISTS
 function leadInput(v){const o={};for(const k of ["business_name","business_category","owner_contact_person","contact_number","whatsapp_number","email_address","city","full_address","website_url","website_status","website_problem_business_need","required_service","google_maps_url","lead_source","phone_verified","email_verified","lead_priority","lead_status"])o[k]=String(v[k]??"").trim().slice(0,3000);o.lead_score=Math.max(0,Math.min(100,parseInt(v.lead_score,10)||0));const opts={website_status:["No Website","Working Properly","Needs Redesign","Broken Website","Not Mobile Responsive","Slow Website","Under Construction","Not Checked"],phone_verified:["Pending","Yes","No"],email_verified:["Pending","Yes","No"],lead_priority:["High","Medium","Low"],lead_status:["Discovered","Verification Pending","Contact Verified","Decision Maker Verified","Requirement Confirmed","Qualified","Not Qualified","Follow-up","Converted"],required_service:["WordPress Development","Custom Website Development","E-commerce Development","Website Redesign","Website Maintenance","Landing Page","Not Required","Not Confirmed"]};for(const k in opts)if(!opts[k].includes(o[k]))throw Error("Invalid "+k);if(o.email_address&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o.email_address))throw Error("Invalid email address");for(const k of ["website_url","google_maps_url"])if(o[k]&&!/^https?:\/\/\S+$/i.test(o[k]))throw Error("Invalid URL: "+k);if(o.lead_status==="Qualified"&&(!o.business_name||!o.contact_number||o.phone_verified!=="Yes"||!o.owner_contact_person||!o.city||!o.full_address||!o.website_status||o.website_status==="Not Checked"||!o.website_problem_business_need||["Not Confirmed","Not Required"].includes(o.required_service)))throw Error("Qualification blocked: confirm the phone/business, decision-maker, website status and genuine service requirement first.");return o}
 
 
+
+async function ensureDiscovery(env){
+ await ensureLeads(env);
+ const additions=[
+  "ALTER TABLE leads ADD COLUMN source_key TEXT",
+  "ALTER TABLE leads ADD COLUMN source_osm_type TEXT",
+  "ALTER TABLE leads ADD COLUMN source_osm_id TEXT",
+  "ALTER TABLE leads ADD COLUMN source_attribution TEXT"
+ ];
+ for(const sql of additions){try{await env.DB.prepare(sql).run()}catch(e){if(!String(e).toLowerCase().includes("duplicate column"))throw e}}
+ await env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_source_key ON leads(source_key)").run();
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS lead_hunter_settings(id INTEGER PRIMARY KEY CHECK(id=1),city TEXT NOT NULL,category TEXT NOT NULL,enabled INTEGER DEFAULT 1,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)").run();
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS lead_hunter_runs(id TEXT PRIMARY KEY,trigger_type TEXT NOT NULL,city TEXT,category TEXT,status TEXT NOT NULL,fetched_count INTEGER DEFAULT 0,inserted_count INTEGER DEFAULT 0,duplicate_count INTEGER DEFAULT 0,error TEXT,started_at TEXT DEFAULT CURRENT_TIMESTAMP,finished_at TEXT)").run();
+}
+const categorySelectors={
+ "Manufacturers":['nwr["name"]["craft"="manufacturer"]','nwr["name"]["industrial"]','nwr["name"]["man_made"="works"]'],
+ "Furniture":['nwr["name"]["shop"="furniture"]'],
+ "Interior Designers":['nwr["name"]["craft"="interior_designer"]','nwr["name"]["office"="interior_design"]'],
+ "Wholesalers":['nwr["name"]["shop"="wholesale"]','nwr["name"]["wholesale"]'],
+ "Real Estate":['nwr["name"]["office"="estate_agent"]'],
+ "Hotels":['nwr["name"]["tourism"="hotel"]'],
+ "Clinics":['nwr["name"]["amenity"~"^(clinic|doctors)$"]','nwr["name"]["healthcare"~"^(clinic|doctor)$"]'],
+ "Retailers":['nwr["name"]["shop"]']
+};
+function overpassQuery(city,category){
+ const safe=city.replace(/["\\]/g," ").split(",")[0].trim();
+ const selectors=category==="All Business Categories"?[
+  'nwr["name"]["shop"]','nwr["name"]["office"]','nwr["name"]["craft"]','nwr["name"]["tourism"="hotel"]','nwr["name"]["amenity"~"^(clinic|doctors)$"]'
+ ]:(categorySelectors[category]||categorySelectors["Retailers"]);
+ return '[out:json][timeout:20];area["name"="'+safe+'"]["boundary"="administrative"]->.target;('+selectors.map(x=>x+"(area.target);").join("")+');out center tags 100;';
+}
+function tagValue(t,...keys){for(const k of keys)if(t[k])return String(t[k]).trim();return ""}
+function classifyOSM(t,fallback){
+ if(t.shop==="furniture")return "Furniture";
+ if(t.craft==="interior_designer"||t.office==="interior_design")return "Interior Designers";
+ if(t.shop==="wholesale"||t.wholesale)return "Wholesalers";
+ if(t.office==="estate_agent")return "Real Estate";
+ if(t.tourism==="hotel")return "Hotels";
+ if(["clinic","doctors"].includes(t.amenity)||["clinic","doctor"].includes(t.healthcare))return "Clinics";
+ if(t.craft==="manufacturer"||t.industrial||t.man_made==="works")return "Manufacturers";
+ if(t.shop)return "Retailers";
+ return fallback;
+}
+function osmAddress(t,city){
+ const parts=[tagValue(t,"addr:housenumber"),tagValue(t,"addr:street"),tagValue(t,"addr:suburb","addr:neighbourhood"),tagValue(t,"addr:city")||city,tagValue(t,"addr:postcode")].filter(Boolean);
+ return [...new Set(parts)].join(", ");
+}
+async function queryOverpass(query){
+ const endpoints=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"];
+ let last="No Overpass endpoint responded";
+ for(const endpoint of endpoints){
+  try{
+   const r=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded;charset=UTF-8","accept":"application/json","user-agent":"NirmaanLeadHunter/1.0 (business directory discovery)"},body:"data="+encodeURIComponent(query),signal:AbortSignal.timeout(26000)});
+   if(!r.ok){last="Overpass HTTP "+r.status;if([429,502,503,504].includes(r.status))continue;throw new Error(last)}
+   const d=await r.json();if(!Array.isArray(d.elements))throw new Error("Invalid Overpass response");return d.elements;
+  }catch(e){last=String(e?.message||e);if(last.includes("HTTP 4")&&!last.includes("429"))break}
+ }
+ throw new Error(last);
+}
+async function runDiscovery(env,trigger){
+ await ensureDiscovery(env);
+ const cfg=await env.DB.prepare("SELECT city,category,enabled FROM lead_hunter_settings WHERE id=1").first();
+ if(!cfg||!cfg.enabled)return {ok:false,skipped:true,error:"No active target city. Save a target in the dashboard first."};
+ const active=await env.DB.prepare("SELECT id FROM lead_hunter_runs WHERE status='running' AND started_at>datetime('now','-15 minutes') LIMIT 1").first();
+ if(active)return {ok:false,busy:true,error:"A discovery run is already in progress."};
+ const runId=uuid();
+ await env.DB.prepare("INSERT INTO lead_hunter_runs(id,trigger_type,city,category,status) VALUES(?,?,?,?,'running')").bind(runId,trigger,cfg.city,cfg.category).run();
+ let fetched=0,inserted=0,duplicates=0;
+ try{
+  const elements=await queryOverpass(overpassQuery(cfg.city,cfg.category));fetched=elements.length;
+  const seen=new Set();
+  for(const el of elements){
+   const t=el.tags||{},name=tagValue(t,"name","brand");
+   if(!name)continue;
+   const sourceKey="osm:"+el.type+":"+el.id;
+   if(seen.has(sourceKey))continue;seen.add(sourceKey);
+   const phone=tagValue(t,"contact:phone","phone","mobile");
+   const email=tagValue(t,"contact:email","email");
+   const website=tagValue(t,"contact:website","website","url");
+   const address=osmAddress(t,cfg.city);
+   const city=tagValue(t,"addr:city")||cfg.city.split(",")[0].trim();
+   const category=classifyOSM(t,cfg.category);
+   const normName=name.toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+   const exists=await env.DB.prepare("SELECT id FROM leads WHERE source_key=? OR (lower(trim(business_name))=lower(?) AND lower(trim(city))=lower(?)) LIMIT 1").bind(sourceKey,name,city).first();
+   if(exists){duplicates++;continue}
+   const score=(phone?30:0)+(website?25:0)+(email?15:0)+(address?20:0)+(t.opening_hours?10:0);
+   const priority=score>=70?"High":score>=40?"Medium":"Low";
+   const mapUrl="https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(name+" "+city);
+   const id=uuid();
+   try{
+    await env.DB.prepare("INSERT INTO leads(id,business_name,business_category,owner_contact_person,contact_number,whatsapp_number,email_address,city,full_address,website_url,website_status,website_problem_business_need,required_service,google_maps_url,lead_source,phone_verified,email_verified,lead_score,lead_priority,lead_status,source_key,source_osm_type,source_osm_id,source_attribution) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(id,name,category,"",phone,phone,email,city,address,website,"Not Checked","Not confirmed — public listing only","Not Confirmed",mapUrl,"OpenStreetMap","Pending","Pending",score,priority,"Discovered",sourceKey,el.type,String(el.id),"© OpenStreetMap contributors").run();
+    inserted++;
+   }catch(e){if(String(e).toLowerCase().includes("unique"))duplicates++;else throw e}
+   if(inserted>=30)break;
+  }
+  await env.DB.prepare("UPDATE lead_hunter_runs SET status='completed',fetched_count=?,inserted_count=?,duplicate_count=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,runId).run();
+  return {ok:true,run_id:runId,fetched_count:fetched,inserted_count:inserted,duplicate_count:duplicates,city:cfg.city,category:cfg.category};
+ }catch(e){
+  const msg=String(e?.message||e).slice(0,500);
+  await env.DB.prepare("UPDATE lead_hunter_runs SET status='failed',fetched_count=?,inserted_count=?,duplicate_count=?,error=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,msg,runId).run();
+  return {ok:false,run_id:runId,fetched_count:fetched,inserted_count:inserted,duplicate_count:duplicates,error:msg};
+ }
+}
+
+
 export default {
  async fetch(req,env){
   const url=new URL(req.url), path=url.pathname;
