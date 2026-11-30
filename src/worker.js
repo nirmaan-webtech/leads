@@ -114,16 +114,36 @@ function osmAddress(t,city){
  return [...new Set(parts)].join(", ");
 }
 async function queryOverpass(query){
- const endpoints=["https://overpass.kumi.systems/api/interpreter","https://overpass-api.de/api/interpreter"];
+ const endpoints=[
+  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://ovp.dresel.systems/api-as/interpreter",
+  "https://overpass-api.de/api/interpreter"
+ ];
  let last="No Overpass endpoint responded";
+ const headers={
+  "content-type":"application/x-www-form-urlencoded;charset=UTF-8",
+  "accept":"application/json",
+  "user-agent":"NirmaanLeadHunter/1.0 (+https://nirmaan-webtech.pages.dev)",
+  "referer":"https://nirmaan-webtech.pages.dev/"
+ };
  for(const endpoint of endpoints){
   try{
-   const r=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded;charset=UTF-8","accept":"application/json"},body:"data="+encodeURIComponent(query),signal:AbortSignal.timeout(11000)});
-   if(!r.ok){last="Overpass HTTP "+r.status;if([408,429,502,503,504].includes(r.status))continue;throw new Error(last)}
-   const d=await r.json();if(!Array.isArray(d.elements))throw new Error("Invalid Overpass response");return d.elements;
-  }catch(e){last=String(e?.message||e)}
+   const r=await fetch(endpoint,{
+    method:"POST",headers,
+    body:"data="+encodeURIComponent(query),
+    signal:AbortSignal.timeout(18000)
+   });
+   if(!r.ok){
+    last=new URL(endpoint).host+" HTTP "+r.status;
+    continue;
+   }
+   const d=await r.json();
+   if(!Array.isArray(d.elements)){last=new URL(endpoint).host+" returned invalid data";continue}
+   return d.elements;
+  }catch(e){last=new URL(endpoint).host+": "+String(e?.message||e)}
  }
- throw new Error("Overpass discovery unavailable: "+last);
+ throw new Error("Overpass discovery unavailable after "+endpoints.length+" endpoints: "+last);
 }
 async function runDiscovery(env,trigger){
  await ensureDiscovery(env);
