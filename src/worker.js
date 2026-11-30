@@ -94,7 +94,7 @@ function overpassQuery(city,category,country="",state="",district=""){
  const area=co&&d
   ? 'area["name"="'+co+'"]["admin_level"="2"]->.country;area["name"="'+d+'"]["admin_level"="6"](area.country)->.district;area["name"="'+c+'"]["boundary"="administrative"](area.district)->.target;'
   : 'area["name"="'+c+'"]["boundary"="administrative"]->.target;';
- return '[out:json][timeout:25];'+area+'('+selectors.map(x=>x+"(area.target);").join("")+');out center tags 300;';
+ return '[out:json][timeout:10];'+area+'('+selectors.map(x=>x+"(area.target);").join("")+');out center tags 100;';
 }
 function tagValue(t,...keys){for(const k of keys)if(t[k])return String(t[k]).trim();return ""}
 function classifyOSM(t,fallback){
@@ -113,16 +113,16 @@ function osmAddress(t,city){
  return [...new Set(parts)].join(", ");
 }
 async function queryOverpass(query){
- const endpoints=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"];
+ const endpoints=["https://overpass.kumi.systems/api/interpreter","https://overpass-api.de/api/interpreter"];
  let last="No Overpass endpoint responded";
  for(const endpoint of endpoints){
   try{
-   const r=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded;charset=UTF-8","accept":"application/json","user-agent":"NirmaanLeadHunter/1.0 (business directory discovery)"},body:"data="+encodeURIComponent(query),signal:AbortSignal.timeout(26000)});
-   if(!r.ok){last="Overpass HTTP "+r.status;if([429,502,503,504].includes(r.status))continue;throw new Error(last)}
+   const r=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded;charset=UTF-8","accept":"application/json"},body:"data="+encodeURIComponent(query),signal:AbortSignal.timeout(11000)});
+   if(!r.ok){last="Overpass HTTP "+r.status;if([408,429,502,503,504].includes(r.status))continue;throw new Error(last)}
    const d=await r.json();if(!Array.isArray(d.elements))throw new Error("Invalid Overpass response");return d.elements;
-  }catch(e){last=String(e?.message||e);if(last.includes("HTTP 4")&&!last.includes("429"))break}
+  }catch(e){last=String(e?.message||e)}
  }
- throw new Error(last);
+ throw new Error("Overpass discovery unavailable: "+last);
 }
 async function runDiscovery(env,trigger){
  await ensureDiscovery(env);
@@ -222,7 +222,7 @@ export default {
    if(path==="/"&&req.method==="GET")return crmPage();
    if(path==="/api/locations"&&req.method==="GET"){
     const level=url.searchParams.get("level")||"",parent=url.searchParams.get("parent")||"";
-    if(level==="countries"){const r=await fetch("https://restcountries.com/v3.1/all?fields=name");if(!r.ok)return json({error:"Country list unavailable."},502);const rows=await r.json();return json({items:[...new Set(rows.map(x=>x.name&&x.name.common).filter(Boolean))].sort((a,b)=>a.localeCompare(b))});}
+    if(level==="countries"){let names=[];try{const r=await fetch("https://restcountries.com/v3.1/all?fields=name",{signal:AbortSignal.timeout(6000)});if(r.ok){const rows=await r.json();names=rows.map(x=>x.name&&x.name.common).filter(Boolean)}}catch{}if(!names.length){try{const r=await fetch("https://countriesnow.space/api/v0.1/countries/positions",{signal:AbortSignal.timeout(6000)});if(r.ok){const d=await r.json();names=(d.data||[]).map(x=>x.name).filter(Boolean)}}catch{}}if(!names.length)names=["India"];return json({items:[...new Set(names)].sort((a,b)=>a.localeCompare(b))});}
     const p=parent.split("|").map(x=>x.trim()).filter(Boolean),q=x=>x.replace(/["\\]/g," ").slice(0,100);let query="";
     if(level==="states"&&p.length===1)query='[out:json][timeout:20];area["name"="'+q(p[0])+'"]["admin_level"="2"]->.p;relation["boundary"="administrative"]["admin_level"="4"](area.p);out tags 300;';
     else if(level==="districts"&&p.length===2)query='[out:json][timeout:20];area["name"="'+q(p[1])+'"]["admin_level"="2"]->.c;area["name"="'+q(p[0])+'"]["admin_level"="4"](area.c)->.s;relation["boundary"="administrative"]["admin_level"="6"](area.s);out tags 500;';
@@ -259,6 +259,6 @@ export default {
    if(path.startsWith("/api/leads/")){await ensureLeads(env);const id=decodeURIComponent(path.slice(11));if(req.method==="PUT"){if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);const x=leadInput(await body(req)),cols=Object.keys(x);const r=await env.DB.prepare("UPDATE leads SET "+cols.map(k=>k+"=?").join(",")+",updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(...cols.map(k=>x[k]),id).run();if(!r.meta?.changes)return json({error:"Lead not found"},404);return json({ok:true})}if(req.method==="DELETE"){if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);await env.DB.prepare("DELETE FROM leads WHERE id=?").bind(id).run();return json({ok:true})}}
    if(path.startsWith("/api/"))return json({error:"Not found"},404);
    return json({error:"Not found"},404);
-  }catch(e){return json({error:"Internal server error"},500);}
+  }catch(e){return json({error:String(e?.message||"Internal server error").slice(0,240)},500);}
  }
 };
