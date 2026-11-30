@@ -124,8 +124,8 @@ async function queryOverpass(query){
  const headers={
   "content-type":"application/x-www-form-urlencoded;charset=UTF-8",
   "accept":"application/json",
-  "user-agent":"NirmaanLeadHunter/1.0 (+https://nirmaan-webtech.pages.dev)",
-  "referer":"https://nirmaan-webtech.pages.dev/"
+  "user-agent":"NirmaanLeadHunter/1.0 (+https://nirmaan-lead-hunter.pages.dev)",
+  "referer":"https://nirmaan-lead-hunter.pages.dev/"
  };
  for(const endpoint of endpoints){
   try{
