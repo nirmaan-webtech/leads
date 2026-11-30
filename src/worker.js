@@ -166,6 +166,7 @@ async function runDiscovery(env,trigger){
 
 
 export default {
+ async scheduled(controller,env,ctx){ctx.waitUntil(runDiscovery(env,"scheduled"));},
  async fetch(req,env){
   const url=new URL(req.url), path=url.pathname;
   try{
@@ -214,6 +215,30 @@ export default {
    const user=await cookieSession(req,env);
    if(!user)return Response.redirect(new URL("/login",req.url),302);
    if(path==="/"&&req.method==="GET")return crmPage();
+   if(path==="/api/dashboard"&&req.method==="GET"){
+    await ensureDiscovery(env);
+    const [lr,rr,cfg,total]=await Promise.all([
+     env.DB.prepare("SELECT * FROM leads ORDER BY created_at DESC LIMIT 500").all(),
+     env.DB.prepare("SELECT * FROM lead_hunter_runs ORDER BY started_at DESC LIMIT 10").all(),
+     env.DB.prepare("SELECT city,category,enabled FROM lead_hunter_settings WHERE id=1").first(),
+     env.DB.prepare("SELECT COUNT(*) AS n FROM leads").first()
+    ]);
+    return json({leads:lr.results||[],runs:rr.results||[],config:cfg||null,total:total?.n||0,last_run:(rr.results||[])[0]||null});
+   }
+   if(path==="/api/discovery/config"&&req.method==="POST"){
+    if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);
+    await ensureDiscovery(env);const v=await body(req),city=String(v.city||"").trim().slice(0,100),category=String(v.category||"").trim();
+    const allowed=["All Business Categories","Manufacturers","Furniture","Interior Designers","Wholesalers","Real Estate","Hotels","Clinics","Retailers"];
+    if(city.length<2||!allowed.includes(category))return json({error:"Enter a valid target city and category."},400);
+    await env.DB.prepare("INSERT INTO lead_hunter_settings(id,city,category,enabled,updated_at) VALUES(1,?,?,1,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET city=excluded.city,category=excluded.category,enabled=1,updated_at=CURRENT_TIMESTAMP").bind(city,category).run();
+    return json({ok:true,city,category,auto_schedule:"*/20 * * * *"});
+   }
+   if(path==="/api/discovery/run"&&req.method==="POST"){
+    if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);
+    const result=await runDiscovery(env,"manual");
+    if(!result.ok)return json(result,result.busy?409:result.skipped?400:502);
+    return json(result);
+   }
    if(path==="/api/leads"){await ensureLeads(env);if(req.method==="GET"){const r=await env.DB.prepare("SELECT * FROM leads ORDER BY updated_at DESC").all();return json(r.results||[])}if(req.method==="POST"){if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);const x=leadInput(await body(req)),id=uuid();const cols=Object.keys(x);await env.DB.prepare("INSERT INTO leads(id,"+cols.join(",")+") VALUES("+Array.from({length:cols.length+1},()=>"?").join(",")+")").bind(id,...cols.map(k=>x[k])).run();return json({ok:true,id},201)}}
    if(path.startsWith("/api/leads/")){await ensureLeads(env);const id=decodeURIComponent(path.slice(11));if(req.method==="PUT"){if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);const x=leadInput(await body(req)),cols=Object.keys(x);const r=await env.DB.prepare("UPDATE leads SET "+cols.map(k=>k+"=?").join(",")+",updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(...cols.map(k=>x[k]),id).run();if(!r.meta?.changes)return json({error:"Lead not found"},404);return json({ok:true})}if(req.method==="DELETE"){if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);await env.DB.prepare("DELETE FROM leads WHERE id=?").bind(id).run();return json({ok:true})}}
    if(path.startsWith("/api/"))return json({error:"Not found"},404);
