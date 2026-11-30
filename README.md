@@ -3,8 +3,7 @@
 India-wide prospecting dashboard on Cloudflare Workers + D1.
 
 ## Discovery
-- Primary: OpenStreetMap Overpass with three public endpoints and timeout/error failover.
-- Fallback: Photon reverse-geocoding with OSM tag filters when Overpass endpoints are unavailable; coverage and availability are not guaranteed.
+- Discovery: OpenStreetMap Overpass with four public endpoints and timeout/error failover. No paid search API or paid data provider is used; coverage and availability are not guaranteed.
 - Rotates through configured Indian city bounding boxes; deduplicates by OSM object ID; caps newly inserted businesses at 50 per run.
 - Public map coverage is incomplete and does not prove that a business is currently trading.
 
@@ -40,11 +39,10 @@ Do not scrape Google Maps, Instagram or Facebook. Only use permitted public APIs
 ## Production QA fixes
 - Provider attribution is stored on discovered records and in run summaries.
 - New business inserts are capped at 50 per run.
-- Photon fallback uses reverse lookups with OSM tag filters instead of searching generic words as place names.
-- Website redirects are not followed; they are flagged for manual review to reduce SSRF risk.
+- - Website redirects are not followed; they are flagged for manual review to reduce SSRF risk.
 - A lead is not marked qualified and given an outreach draft unless the website opportunity condition and minimum public contact/address evidence are both present.
 
-These changes still require a successful live run and production smoke test. The public Photon service is rate-limited and provides no availability guarantee. The OSM-based providers share the same underlying ecosystem, not independent business databases.
+These changes still require a successful live run and production smoke test. The OSM-based endpoints share the same underlying ecosystem, not independent business databases.
 
 
 ## Security hardening (2026-11)
