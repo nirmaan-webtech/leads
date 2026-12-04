@@ -78,6 +78,8 @@ async function ensureDiscovery(env){
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS lead_hunter_settings(id INTEGER PRIMARY KEY CHECK(id=1),city TEXT NOT NULL,category TEXT NOT NULL,enabled INTEGER DEFAULT 1,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)").run();
  for(const sql of ["ALTER TABLE lead_hunter_settings ADD COLUMN country TEXT DEFAULT 'India'","ALTER TABLE lead_hunter_settings ADD COLUMN state TEXT DEFAULT ''","ALTER TABLE lead_hunter_settings ADD COLUMN district TEXT DEFAULT ''"]){try{await env.DB.prepare(sql).run()}catch(e){if(!String(e).toLowerCase().includes("duplicate column"))throw e}}
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS lead_hunter_runs(id TEXT PRIMARY KEY,trigger_type TEXT NOT NULL,city TEXT,category TEXT,status TEXT NOT NULL,fetched_count INTEGER DEFAULT 0,inserted_count INTEGER DEFAULT 0,duplicate_count INTEGER DEFAULT 0,error TEXT,started_at TEXT DEFAULT CURRENT_TIMESTAMP,finished_at TEXT)").run();
+ try{await env.DB.prepare("ALTER TABLE lead_hunter_runs ADD COLUMN provider TEXT DEFAULT ''").run()}catch(e){if(!String(e).toLowerCase().includes("duplicate column"))throw e}
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS discovery_lock(id INTEGER PRIMARY KEY CHECK(id=1),run_id TEXT NOT NULL,expires_at TEXT NOT NULL)").run();
 }
 const categorySelectors={
  "Manufacturers":['nwr["name"]["craft"="manufacturer"]','nwr["name"]["industrial"]','nwr["name"]["man_made"="works"]'],
@@ -162,6 +164,8 @@ async function runDiscovery(env,trigger){
  if(!cfg||!cfg.enabled)return {ok:false,skipped:true,error:"No active target city. Save a target in the dashboard first."};
  await env.DB.prepare("UPDATE lead_hunter_runs SET status='failed',error='Recovered stale run after 15-minute execution window',finished_at=CURRENT_TIMESTAMP WHERE status='running' AND started_at<datetime('now','-15 minutes')").run();
  const runId=uuid();
+ const lock=await env.DB.prepare("INSERT INTO discovery_lock(id,run_id,expires_at) VALUES(1,?,datetime('now','+15 minutes')) ON CONFLICT(id) DO UPDATE SET run_id=excluded.run_id,expires_at=excluded.expires_at WHERE discovery_lock.expires_at<datetime('now')").bind(runId).run();
+ if(!lock.meta?.changes)return {ok:false,busy:true,error:"A discovery run is already in progress."};
  await env.DB.prepare("INSERT INTO lead_hunter_runs(id,trigger_type,city,category,status) VALUES(?,?,?,?,'running')").bind(runId,trigger,cfg.city,cfg.category).run();
  let fetched=0,inserted=0,duplicates=0,provider="",osmBase="";
  try{
@@ -193,11 +197,13 @@ async function runDiscovery(env,trigger){
    }catch(e){if(String(e).toLowerCase().includes("unique"))duplicates++;else throw e}
    if(inserted>=50)break;
   }
-  await env.DB.prepare("UPDATE lead_hunter_runs SET status='completed',fetched_count=?,inserted_count=?,duplicate_count=?,error=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,"Source: "+provider+(osmBase?" · OSM data: "+osmBase:""),runId).run();
+  await env.DB.prepare("UPDATE lead_hunter_runs SET status='completed',fetched_count=?,inserted_count=?,duplicate_count=?,provider=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,provider+(osmBase?" · OSM data: "+osmBase:""),runId).run();
+  await env.DB.prepare("DELETE FROM discovery_lock WHERE id=1 AND run_id=?").bind(runId).run();
   return {ok:true,run_id:runId,fetched_count:fetched,inserted_count:inserted,duplicate_count:duplicates,city:cfg.city,category:cfg.category,provider:provider,limit:50};
  }catch(e){
   const msg=String(e?.message||e).slice(0,500);
   await env.DB.prepare("UPDATE lead_hunter_runs SET status='failed',fetched_count=?,inserted_count=?,duplicate_count=?,error=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,msg,runId).run();
+  await env.DB.prepare("DELETE FROM discovery_lock WHERE id=1 AND run_id=?").bind(runId).run();
   return {ok:false,run_id:runId,fetched_count:fetched,inserted_count:inserted,duplicate_count:duplicates,error:msg};
  }
 }
