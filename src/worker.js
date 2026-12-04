@@ -398,11 +398,11 @@ export default {
    if(path==="/api/leads"){await ensureLeads(env);if(req.method==="GET"){const r=await env.DB.prepare("SELECT * FROM leads ORDER BY updated_at DESC").all();return json(r.results||[])}if(req.method==="POST"){
     if(!validRequestOrigin(req))return json({error:"Invalid request origin."},403);
     const raw=await body(req),x=leadInput(raw),sourceKey=String(raw.source_key||"");
-    if(sourceKey&&!/^osm:(node|way|relation):\\d+$/.test(sourceKey))return json({error:"Invalid OSM source key."},400);
+    if(sourceKey&&!/^osm:(node|way|relation):[0-9]+$/.test(sourceKey))return json({error:"Invalid OSM source key."},400);
     const existing=sourceKey?await env.DB.prepare("SELECT id FROM leads WHERE source_key=? OR (lower(trim(business_name))=lower(?) AND lower(trim(city))=lower(?)) LIMIT 1").bind(sourceKey,x.business_name,x.city).first():await env.DB.prepare("SELECT id FROM leads WHERE lower(trim(business_name))=lower(?) AND lower(trim(city))=lower(?) LIMIT 1").bind(x.business_name,x.city).first();
     if(existing)return json({ok:true,id:existing.id,duplicate:true},200);
     const id=uuid(),cols=Object.keys(x),insertCols=[...cols,...(sourceKey?["source_key","source_osm_type","source_osm_id","source_attribution"]:[])],values=[...cols.map(k=>x[k]),...(sourceKey?[sourceKey,sourceKey.split(":")[1],sourceKey.split(":")[2],"© OpenStreetMap contributors"]:[])];
-    await env.DB.prepare("INSERT INTO leads(id,"+insertCols.join(",")+") VALUES("+Array.from({length:insertCols.length+1},()=>" ?").join(",").replace(/\\s/g,"")+")").bind(id,...values).run();
+    await env.DB.prepare("INSERT INTO leads(id,"+insertCols.join(",")+") VALUES("+Array.from({length:insertCols.length+1},()=>" ?").join(",").replaceAll(" ","")+")").bind(id,...values).run();
     return json({ok:true,id,duplicate:false},201)
    }}
    if(path.match(/^\/api\/leads\/[^/]+\/audit$/)&&req.method==="POST"){
