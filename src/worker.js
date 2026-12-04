@@ -203,6 +203,7 @@ async function queryOverpass(query){
    const d=await r.json();
    if(!Array.isArray(d.elements)){last=new URL(endpoint).host+" returned invalid JSON structure";continue}
    if(d.remark){last=new URL(endpoint).host+" query rejected: "+String(d.remark).slice(0,180);continue}
+   if(d.elements.length===0){last=new URL(endpoint).host+" returned zero matching objects for the selected location/category";continue}
    return {elements:d.elements,endpoint:new URL(endpoint).host,osm_base:d.osm3s?.timestamp_osm_base||""};
   }catch(e){last=new URL(endpoint).host+": "+String(e?.message||e)}
  }
