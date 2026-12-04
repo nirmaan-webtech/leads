@@ -136,7 +136,7 @@ function osmAddress(t,city){
 async function queryOverpass(query){
  const endpoints=[
   "https://overpass.private.coffee/api/interpreter",
-  "https://maps.vk.com/osm/tools/overpass/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
   "https://ovp.dresel.systems/api-as/interpreter",
   "https://overpass-api.de/api/interpreter"
  ];
