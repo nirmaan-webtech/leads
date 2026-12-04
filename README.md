@@ -24,7 +24,8 @@ Cloudflare Workers + D1 prospecting dashboard using public OpenStreetMap data. N
 ### CRM
 - Authenticated dashboard, lead table, search and status filtering.
 - Call / WhatsApp links where phone data exists.
-- Lead edit and delete actions.
+- Lead edit and delete actions, including manual verification and qualification fields.
+- Stored email and WhatsApp outreach drafts with copy-to-clipboard; drafts are never sent automatically.
 - CSV export with spreadsheet formula-injection mitigation.
 - Qualification validation blocks a lead from being marked Qualified unless required contact, decision-maker, website and service evidence fields are supplied.
 
