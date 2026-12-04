@@ -87,16 +87,31 @@ const categorySelectors={
  "Clinics":['nwr["name"]["amenity"~"^(clinic|doctors)$"]','nwr["name"]["healthcare"~"^(clinic|doctor)$"]'],
  "Retailers":['nwr["name"]["shop"]']
 };
-function overpassQuery(city,category,country="",state="",district=""){
- const safe=x=>String(x||"").replace(/["\\]/g," ").trim().slice(0,100);
- const c=safe(city),co=safe(country),d=safe(district);
+function overpassQuery(bounds,category){
  const selectors=category==="All Business Categories"?[
-  'nwr["name"]["shop"]','nwr["name"]["office"]','nwr["name"]["craft"]','nwr["name"]["tourism"="hotel"]','nwr["name"]["amenity"~"^(clinic|doctors)$"]'
+  'nwr["name"]["shop"]','nwr["name"]["office"]','nwr["name"]["craft"]',
+  'nwr["name"]["tourism"="hotel"]','nwr["name"]["amenity"~"^(clinic|doctors)$"]',
+  'nwr["name"]["healthcare"~"^(clinic|doctor)$"]'
  ]:(categorySelectors[category]||categorySelectors["Retailers"]);
- const area=co&&d
-  ? 'area["name"="'+co+'"]["admin_level"="2"]->.country;area["name"="'+d+'"]["admin_level"="6"](area.country)->.district;area["name"="'+c+'"]["boundary"="administrative"](area.district)->.target;'
-  : 'area["name"="'+c+'"]["boundary"="administrative"]->.target;';
- return '[out:json][timeout:10];'+area+'('+selectors.map(x=>x+"(area.target);").join("")+');out center tags 100;';
+ const bbox=bounds.join(",");
+ return '[out:json][timeout:25][maxsize:536870912];('+selectors.map(x=>x+'('+bbox+');').join("")+');out center tags 200;';
+}
+async function geocodeTarget(cfg){
+ const query=[cfg.city,cfg.district,cfg.state,cfg.country].filter(Boolean).join(", ");
+ const url="https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q="+encodeURIComponent(query);
+ const r=await fetch(url,{headers:{"User-Agent":"NirmaanLeadHunter/1.0 (https://nirmaan-lead-hunter.pages.dev; contact: admin@nirmaanwebtech.com)","Accept":"application/json","Referer":"https://nirmaan-lead-hunter.pages.dev/"}});
+ if(!r.ok)throw new Error("Location lookup failed: Nominatim HTTP "+r.status);
+ const rows=await r.json();
+ if(!rows.length)throw new Error("Location not found by Nominatim: "+query);
+ const g=rows[0],bb=(g.boundingbox||[]).map(Number);
+ if(bb.length!==4||bb.some(x=>!Number.isFinite(x)))throw new Error("Location result has no usable boundary.");
+ let [south,north,west,east]=bb;
+ if(north-south>1.2||east-west>1.2){
+  const lat=Number(g.lat),lon=Number(g.lon);
+  south=lat-.08;north=lat+.08;west=lon-.08;east=lon+.08;
+ }
+ const padLat=Math.max((north-south)*.05,.002),padLon=Math.max((east-west)*.05,.002);
+ return [Math.max(-90,south-padLat),Math.max(-180,west-padLon),Math.min(90,north+padLat),Math.min(180,east+padLon)];
 }
 function tagValue(t,...keys){for(const k of keys)if(t[k])return String(t[k]).trim();return ""}
 function classifyOSM(t,fallback){
@@ -117,31 +132,24 @@ function osmAddress(t,city){
 async function queryOverpass(query){
  const endpoints=[
   "https://overpass.private.coffee/api/interpreter",
-  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://maps.vk.com/osm/tools/overpass/api/interpreter",
   "https://ovp.dresel.systems/api-as/interpreter",
   "https://overpass-api.de/api/interpreter"
  ];
  let last="No Overpass endpoint responded";
- const headers={
-  "content-type":"application/x-www-form-urlencoded;charset=UTF-8",
-  "accept":"application/json",
-  "user-agent":"NirmaanLeadHunter/1.0 (+https://nirmaan-lead-hunter.pages.dev)",
-  "referer":"https://nirmaan-lead-hunter.pages.dev/"
- };
+ const headers={"content-type":"application/x-www-form-urlencoded;charset=UTF-8","accept":"application/json","user-agent":"NirmaanLeadHunter/1.0 (https://nirmaan-lead-hunter.pages.dev)","referer":"https://nirmaan-lead-hunter.pages.dev/"};
  for(const endpoint of endpoints){
   try{
-   const r=await fetch(endpoint,{
-    method:"POST",headers,
-    body:"data="+encodeURIComponent(query),
-    signal:AbortSignal.timeout(18000)
-   });
+   const r=await fetch(endpoint,{method:"POST",headers,body:"data="+encodeURIComponent(query),signal:AbortSignal.timeout(28000)});
    if(!r.ok){
     last=new URL(endpoint).host+" HTTP "+r.status;
+    if(r.status===429){last+=" (rate limited; endpoint skipped without rapid retry)";}
     continue;
    }
    const d=await r.json();
-   if(!Array.isArray(d.elements)){last=new URL(endpoint).host+" returned invalid data";continue}
-   return d.elements;
+   if(!Array.isArray(d.elements)){last=new URL(endpoint).host+" returned invalid JSON structure";continue}
+   if(d.remark){last=new URL(endpoint).host+" query rejected: "+String(d.remark).slice(0,180);continue}
+   return {elements:d.elements,endpoint:new URL(endpoint).host,osm_base:d.osm3s?.timestamp_osm_base||""};
   }catch(e){last=new URL(endpoint).host+": "+String(e?.message||e)}
  }
  throw new Error("Overpass discovery unavailable after "+endpoints.length+" endpoints: "+last);
@@ -150,13 +158,14 @@ async function runDiscovery(env,trigger){
  await ensureDiscovery(env);
  const cfg=await env.DB.prepare("SELECT city,category,enabled,country,state,district FROM lead_hunter_settings WHERE id=1").first();
  if(!cfg||!cfg.enabled)return {ok:false,skipped:true,error:"No active target city. Save a target in the dashboard first."};
- const active=await env.DB.prepare("SELECT id FROM lead_hunter_runs WHERE status='running' AND started_at>datetime('now','-15 minutes') LIMIT 1").first();
- if(active)return {ok:false,busy:true,error:"A discovery run is already in progress."};
+ await env.DB.prepare("UPDATE lead_hunter_runs SET status='failed',error='Recovered stale run after 15-minute execution window',finished_at=CURRENT_TIMESTAMP WHERE status='running' AND started_at<datetime('now','-15 minutes')").run();
  const runId=uuid();
  await env.DB.prepare("INSERT INTO lead_hunter_runs(id,trigger_type,city,category,status) VALUES(?,?,?,?,'running')").bind(runId,trigger,cfg.city,cfg.category).run();
- let fetched=0,inserted=0,duplicates=0;
+ let fetched=0,inserted=0,duplicates=0,provider="",osmBase="";
  try{
-  const elements=await queryOverpass(overpassQuery(cfg.city,cfg.category,cfg.country,cfg.state,cfg.district));fetched=elements.length;
+  const bounds=await geocodeTarget(cfg);
+  const result=await queryOverpass(overpassQuery(bounds,cfg.category));
+  const elements=result.elements;provider=result.endpoint;osmBase=result.osm_base;fetched=elements.length;
   const seen=new Set();
   for(const el of elements){
    const t=el.tags||{},name=tagValue(t,"name","brand");
@@ -180,10 +189,10 @@ async function runDiscovery(env,trigger){
     await env.DB.prepare("INSERT INTO leads(id,business_name,business_category,owner_contact_person,contact_number,whatsapp_number,email_address,city,full_address,website_url,website_status,website_problem_business_need,required_service,google_maps_url,lead_source,phone_verified,email_verified,lead_score,lead_priority,lead_status,source_key,source_osm_type,source_osm_id,source_attribution) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(id,name,category,"",phone,phone,email,city,address,website,"Not Checked","Not confirmed — public listing only","Not Confirmed",mapUrl,"OpenStreetMap","Pending","Pending",score,priority,"Discovered",sourceKey,el.type,String(el.id),"© OpenStreetMap contributors").run();
     inserted++;
    }catch(e){if(String(e).toLowerCase().includes("unique"))duplicates++;else throw e}
-   if(inserted>=30)break;
+   if(inserted>=50)break;
   }
-  await env.DB.prepare("UPDATE lead_hunter_runs SET status='completed',fetched_count=?,inserted_count=?,duplicate_count=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,runId).run();
-  return {ok:true,run_id:runId,fetched_count:fetched,inserted_count:inserted,duplicate_count:duplicates,city:cfg.city,category:cfg.category};
+  await env.DB.prepare("UPDATE lead_hunter_runs SET status='completed',fetched_count=?,inserted_count=?,duplicate_count=?,error=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,"Source: "+provider+(osmBase?" · OSM data: "+osmBase:""),runId).run();
+  return {ok:true,run_id:runId,fetched_count:fetched,inserted_count:inserted,duplicate_count:duplicates,city:cfg.city,category:cfg.category,provider:provider,limit:50};
  }catch(e){
   const msg=String(e?.message||e).slice(0,500);
   await env.DB.prepare("UPDATE lead_hunter_runs SET status='failed',fetched_count=?,inserted_count=?,duplicate_count=?,error=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(fetched,inserted,duplicates,msg,runId).run();
